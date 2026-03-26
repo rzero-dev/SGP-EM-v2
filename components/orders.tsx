@@ -297,14 +297,18 @@ export function Orders() {
     }
 
     // Descuento de inventario según selección manual en el formulario.
-    const updatedBefore: Array<{ id: number; previousStock: number }> = []
+    const updatedBefore: Array<{
+      id: number
+      previousStock: number
+      previousUsedInProduction: number
+    }> = []
     let inventoryUpdateOk = true
 
     for (const { material, usedQty } of selected) {
       // Re-validar con stock actual en BD (evita guardar si alguien ya consumió stock).
       const { data: matData, error: matError } = await supabase
         .from("materials")
-        .select("current_stock")
+        .select("current_stock, used_in_production")
         .eq("id", material.dbId)
         .maybeSingle()
 
@@ -315,9 +319,15 @@ export function Orders() {
       }
 
       const currentStock = Number((matData as any).current_stock)
+      const usedInProduction = Number((matData as any).used_in_production ?? 0)
       if (!Number.isFinite(currentStock)) {
         inventoryUpdateOk = false
         toast.error("Stock inválido en base de datos")
+        break
+      }
+      if (!Number.isFinite(usedInProduction)) {
+        inventoryUpdateOk = false
+        toast.error("Valor inválido de usado en producción")
         break
       }
       if (usedQty > currentStock) {
@@ -329,11 +339,19 @@ export function Orders() {
       }
 
       const newStock = currentStock - usedQty
-      updatedBefore.push({ id: material.dbId, previousStock: currentStock })
+      const newUsedInProduction = usedInProduction + usedQty
+      updatedBefore.push({
+        id: material.dbId,
+        previousStock: currentStock,
+        previousUsedInProduction: usedInProduction,
+      })
 
       const { error: updateError } = await supabase
         .from("materials")
-        .update({ current_stock: newStock })
+        .update({
+          current_stock: newStock,
+          used_in_production: newUsedInProduction,
+        })
         .eq("id", material.dbId)
 
       if (updateError) {
@@ -345,8 +363,14 @@ export function Orders() {
 
     if (!inventoryUpdateOk) {
       // Best-effort rollback (reponer stocks y borrar la orden recién creada).
-      for (const { id, previousStock } of updatedBefore) {
-        await supabase.from("materials").update({ current_stock: previousStock }).eq("id", id)
+      for (const { id, previousStock, previousUsedInProduction } of updatedBefore) {
+        await supabase
+          .from("materials")
+          .update({
+            current_stock: previousStock,
+            used_in_production: previousUsedInProduction,
+          })
+          .eq("id", id)
       }
       if (insertedOrder?.id) {
         await supabase.from("orders").delete().eq("id", insertedOrder.id)

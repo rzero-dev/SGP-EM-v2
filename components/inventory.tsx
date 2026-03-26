@@ -266,6 +266,7 @@ export function Inventory() {
             </div>
           </CardContent>
         </Card>
+
       </div>
 
       <Card>
